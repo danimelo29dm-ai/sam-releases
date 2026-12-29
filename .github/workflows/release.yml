@@ -1,0 +1,31 @@
+name: Publicar APK assinado
+on:
+  push:
+    branches: [main]
+    paths: [Sam.apk]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: sam-release
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verificar certificado e publicar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/build-tools/35.0.0:$PATH"
+          cert=$(apksigner verify --print-certs Sam.apk)
+          grep -Fxq 'Signer #1 certificate SHA-256 digest: babba44c3a2b639ffa2c2ad734033813a54e72f4f3b3d278d84ab713b80a8e81' <<< "$cert"
+          code=$(aapt dump badging Sam.apk | sed -n "s/^package: name='pt.assistente' versionCode='\\([0-9]*\\)'.*/\\1/p")
+          [[ $code =~ ^[1-9][0-9]{0,8}$ ]]
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')
+          while read -r tag; do
+            if [[ $tag =~ ^v([1-9][0-9]{0,8})$ ]] && (( BASH_REMATCH[1] >= code )); then exit 1; fi
+          done <<< "$tags"
+          gh release create "v$code" Sam.apk --target "$GITHUB_SHA" --latest --title "Sam · v$code" --notes "Android e Wear OS · SHA-256 $(sha256sum Sam.apk | cut -d' ' -f1)"
